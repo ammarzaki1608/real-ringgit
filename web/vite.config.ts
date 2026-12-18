@@ -15,8 +15,8 @@ function dropDevData(): Plugin {
   };
 }
 
-// Served from https://ammarzaki1608.github.io/malaysia-inflation-intel/
+// Served from https://ammarzaki1608.github.io/real-ringgit/
 export default defineConfig({
-  base: "/malaysia-inflation-intel/",
+  base: "/real-ringgit/",
   plugins: [react(), dropDevData()],
 });

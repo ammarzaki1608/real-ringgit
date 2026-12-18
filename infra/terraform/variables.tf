@@ -18,7 +18,7 @@ variable "environment" {
 variable "github_repository" {
   description = "The GitHub repository (owner/name) whose workflows may deploy."
   type        = string
-  default     = "ammarzaki1608/malaysia-inflation-intel"
+  default     = "ammarzaki1608/real-ringgit"
 }
 
 variable "alert_email" {
