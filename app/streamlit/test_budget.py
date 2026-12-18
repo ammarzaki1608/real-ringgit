@@ -2,7 +2,7 @@
 
 import unittest
 
-from budget import cumulative_extra, rank_pressure, salary_check, what_if_savings
+from budget import cumulative_extra, household_forecast, rank_pressure, salary_check, what_if_savings
 
 
 def cat(name, current, amounts):
@@ -82,3 +82,60 @@ class WhatIf(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def api_result(base, finals, lows, highs, past=None):
+    """One category as the API's /forecasts returns it: a forecast list per month."""
+    return {
+        "forecast": [
+            {"step": i + 1, "base_index": base, "predicted_index": p, "lower_bound": lo, "upper_bound": hi}
+            for i, (p, lo, hi) in enumerate(zip(finals, lows, highs))
+        ],
+        "past_12m_change_pct": past,
+        "latest_real_date": "2026-10-01",
+    }
+
+
+class HouseholdForecast(unittest.TestCase):
+    RESULTS = {
+        "01": api_result(100.0, [101.0, 102.0], [100.0, 100.5], [102.0, 103.5], past=2.0),
+        "07": api_result(200.0, [199.0, 198.0], [196.0, 194.0], [202.0, 202.0], past=-1.0),
+    }
+    SPENDING = {"01": 900, "07": 400, "03": 0}
+    LABELS = {"01": "Food", "07": "Transport"}
+
+    def test_scales_index_change_onto_each_categorys_ringgit(self):
+        r = household_forecast(self.RESULTS, self.SPENDING, 5000, 2, self.LABELS)
+        food = r["category_forecasts"]["01"]
+        self.assertEqual(food["projected_amounts"], [909.0, 918.0])
+        self.assertEqual(food["change_rm"], 18.0)
+        self.assertEqual(food["change_pct"], 2.0)
+        self.assertEqual(r["category_forecasts"]["07"]["change_rm"], -4.0)
+
+    def test_household_totals_range_and_surplus(self):
+        r = household_forecast(self.RESULTS, self.SPENDING, 5000, 2, self.LABELS)
+        self.assertEqual(r["total_current"], 1300)
+        self.assertEqual(r["total_projected_final"], 1314.0)
+        self.assertEqual(r["total_projected_low"], 900 * 1.005 + 400 * 0.97)
+        self.assertEqual(r["total_projected_high"], round(900 * 1.035 + 400 * 1.01, 2))
+        self.assertEqual(r["cumulative_extra_rm"], (909 + 398 - 1300) + (918 + 396 - 1300))
+        self.assertEqual(r["projected_surplus"], 5000 - 1314.0)
+        self.assertEqual(r["felt_inflation_pct"], round(14 / 1300 * 100, 2))
+
+    def test_past_12_months_is_weighted_by_the_users_spending(self):
+        r = household_forecast(self.RESULTS, self.SPENDING, 5000, 2, self.LABELS)
+        self.assertEqual(r["personal_past_12m_pct"], round((900 * 2.0 + 400 * -1.0) / 1300, 2))
+
+    def test_biggest_mover_each_way_and_pressure_in_ringgit(self):
+        r = household_forecast(self.RESULTS, self.SPENDING, 5000, 2, self.LABELS)
+        self.assertEqual(r["biggest_leak"]["name"], "Food")
+        self.assertEqual(r["biggest_saving"]["name"], "Transport")
+        self.assertEqual([p["div"] for p in r["pressure"]], ["01", "07"])
+
+    def test_skips_categories_the_api_did_not_return(self):
+        r = household_forecast({"01": self.RESULTS["01"]}, self.SPENDING, 5000, 2, self.LABELS)
+        self.assertEqual(list(r["category_forecasts"]), ["01"])
+        self.assertIsNone(household_forecast({}, self.SPENDING, 5000, 2, self.LABELS))
+
+    def test_no_spending_means_no_answer(self):
+        self.assertIsNone(household_forecast(self.RESULTS, {"01": 0}, 5000, 2, self.LABELS))

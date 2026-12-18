@@ -141,7 +141,9 @@ def to_payload(table: pd.DataFrame, skill: pd.Series, version: str) -> dict:
     for c in ("base_index", "predicted_index", "lower_bound", "upper_bound"):
         t[c] = t[c].round(3)
     t["confidence_band_pct"] = t["confidence_band_pct"].round(2)
-    t["past_12m_change_pct"] = t["past_12m_change_pct"].round(2)
+    # a missing past change becomes null: NaN is not valid JSON for the web site
+    past = t["past_12m_change_pct"].round(2)
+    t["past_12m_change_pct"] = past.astype(object).where(past.notna(), None)
     return {
         "meta": {
             "version": version,
@@ -231,14 +233,35 @@ def load_published_dir(path: str) -> list:
             for f in sorted(glob.glob(os.path.join(path, "forecasts_*.json")))]
 
 
+def publish_public(client, project_id: str, name: str, body: str) -> bool:
+    """
+    Copy one JSON file to the public bucket the web site reads
+    (docs/adr/0001-static-site-reads-a-public-forecast-file.md). Browsers may
+    cache it for an hour. Returns False, without failing the run, if the bucket
+    does not exist yet (before `terraform apply` creates it).
+    """
+    from google.api_core.exceptions import NotFound
+    blob = client.bucket(f"{project_id}-public").blob(name)
+    blob.cache_control = "public, max-age=3600"
+    try:
+        blob.upload_from_string(body, content_type="application/json")
+    except NotFound:
+        logger.warning(f"Bucket {project_id}-public not found: web site copy of {name} skipped")
+        return False
+    logger.info(f"Uploaded gs://{project_id}-public/{name}")
+    return True
+
+
 def upload(payload: dict, project_id: str) -> str:
     from google.cloud import storage
-    bucket = storage.Client(project=project_id).bucket(f"{project_id}-ml-artifacts")
+    client = storage.Client(project=project_id)
+    bucket = client.bucket(f"{project_id}-ml-artifacts")
     body = json.dumps(payload)
     versioned = f"forecasts/forecasts_{payload['meta']['version']}.json"
     bucket.blob(versioned).upload_from_string(body, content_type="application/json")
     bucket.blob(GCS_LATEST).upload_from_string(body, content_type="application/json")
     logger.info(f"Uploaded gs://{project_id}-ml-artifacts/{versioned} and {GCS_LATEST}")
+    publish_public(client, project_id, GCS_LATEST, body)
     return versioned
 
 
@@ -296,9 +319,11 @@ def main():
             logger.info(f"Wrote {out}")
         else:
             from google.cloud import storage
-            storage.Client(project=a.project).bucket(f"{a.project}-ml-artifacts") \
+            client = storage.Client(project=a.project)
+            client.bucket(f"{a.project}-ml-artifacts") \
                 .blob(GCS_SCORECARD).upload_from_string(json.dumps(card), content_type="application/json")
             logger.info(f"Uploaded gs://{a.project}-ml-artifacts/{GCS_SCORECARD}")
+            publish_public(client, a.project, GCS_SCORECARD, json.dumps(card))
     except Exception as e:
         logger.warning(f"Scorecard step failed (forecasts were still published): {e}")
     logger.info(f"Done: {len(table):,} forecast rows from {payload['meta']['base_date']} "

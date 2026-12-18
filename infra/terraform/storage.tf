@@ -36,3 +36,28 @@ resource "google_storage_bucket" "tf_state" {
     enabled = true
   }
 }
+
+# Public forecasts — read directly by the web site (web/, GitHub Pages).
+# Holds only forecasts made from public DOSM statistics: forecasts/latest.json
+# and forecasts/scorecard.json, overwritten by the pipeline on the 3rd.
+# See docs/adr/0001-static-site-reads-a-public-forecast-file.md.
+resource "google_storage_bucket" "public" {
+  name                        = "${var.project_id}-public"
+  location                    = var.region
+  force_destroy               = false
+  uniform_bucket_level_access = true
+  public_access_prevention    = "inherited"
+
+  cors {
+    origin          = var.web_origins
+    method          = ["GET", "HEAD"]
+    response_header = ["Content-Type"]
+    max_age_seconds = 3600
+  }
+}
+
+resource "google_storage_bucket_iam_member" "public_read" {
+  bucket = google_storage_bucket.public.name
+  role   = "roles/storage.objectViewer"
+  member = "allUsers"
+}
