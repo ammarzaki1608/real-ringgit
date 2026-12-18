@@ -19,7 +19,7 @@ import pandas as pd
 import copy
 import os
 
-from budget import rank_pressure, cumulative_extra, salary_check, what_if_savings
+from budget import household_forecast, salary_check, what_if_savings
 from api_cache import cache_successes
 from ui_logic import insight_signature, month_label, saved_insight
 from user_profile import (HORIZONS, MAX_CATEGORY, MAX_INCOME, decode_profile,
@@ -1013,132 +1013,15 @@ def calculate_budget_forecast(
     lang: str = "en",
 ) -> dict:
     """
-    Orchestrates the full budget forecast:
-    - Calls /forecast for each category the user has spending in
-    - Computes the household-level summary: felt vs headline inflation,
-      biggest leak/saving category, projected surplus
+    Fetch every category the user spends on in one API call, then let
+    budget.household_forecast work out the household summary.
     """
-    category_labels = CATEGORIES if lang == "en" else CATEGORY_NAMES_MS
-    active_categories = {k: v for k, v in spending.items() if v > 0}
-
-    if not active_categories:
+    active = sorted(d for d, v in spending.items() if v > 0)
+    if not active:
         return None
-
-    category_forecasts = {}
-    total_current = 0
-    total_projected_final_month = 0
-    total_low = 0
-    total_high = 0
-    past_weighted_sum = 0
-    past_weight = 0
-    latest_real_date = None
-
-    bulk = fetch_forecasts(state, tuple(sorted(active_categories)), horizon_months)
-    for div, amount in active_categories.items():
-        result = bulk.get(div)
-        if result is None:
-            continue
-        
-        if latest_real_date is None:
-            latest_real_date = result.get("latest_real_date")
-
-        forecast_list = result["forecast"]
-        first_index = forecast_base_index(forecast_list)   # today's real index
-        final_index = forecast_list[-1]["predicted_index"]
-
-        # Scale index change onto the user's actual RM amount for this category
-        projected_amounts = [
-            amount * (f["predicted_index"] / first_index) for f in forecast_list
-        ]
-
-        category_forecasts[div] = {
-            "category_name": category_labels.get(div, div),
-            "current_rm": amount,
-            "projected_final_rm": round(projected_amounts[-1], 2),
-            "change_rm": round(projected_amounts[-1] - amount, 2),
-            "change_pct": round((final_index - first_index) / first_index * 100, 2),
-            "forecast_raw": forecast_list,
-            "projected_amounts": projected_amounts,
-        }
-
-        total_current += amount
-        total_projected_final_month += projected_amounts[-1]
-        # 80% range for the final month, scaled onto the user's RM amount
-        total_low += amount * forecast_list[-1]["lower_bound"] / first_index
-        total_high += amount * forecast_list[-1]["upper_bound"] / first_index
-
-        # realised change over the past 12 months (same basis as the official rate)
-        past = result.get("past_12m_change_pct")
-        category_forecasts[div]["past_12m_change_pct"] = past
-        if past is not None:
-            past_weighted_sum += amount * past
-            past_weight += amount
-
-    if not category_forecasts:
-        return None
-
-    # ── personal inflation over the PAST 12 months ─────────────────────────────
-    # Real CPI changes for each category, weighted by the user's own spending —
-    # the same construction and period as the official headline rate, so the
-    # two can be compared directly. None if the API didn't supply past changes.
-    personal_past_12m_pct = (
-        round(past_weighted_sum / past_weight, 2) if past_weight > 0 else None
-    )
-
-    # ── household-level "felt" inflation ────────────────────────────────────
-    # Weighted average of category % changes, weighted by how much
-    # the user actually spends in each — this IS their personal
-    # inflation rate, just derived from RM inputs instead of % sliders
-    felt_inflation_pct = round(
-        (total_projected_final_month - total_current) / total_current * 100, 2
-    )
-
-    # ── leak / saving category — biggest mover in each direction ──────────────
-    sorted_by_change = sorted(
-        category_forecasts.items(),
-        key=lambda x: x[1]["change_pct"],
-        reverse=True,
-    )
-    biggest_leak = sorted_by_change[0]
-    biggest_saving = sorted_by_change[-1]
-
-    # ── budget pressure in RINGGIT, not percent ─────────────────────────────
-    # A 5% rise on RM50 matters less than 2% on RM900, so pressure is ranked by
-    # the extra RM per month each category adds, and its share of the total.
-    pressure = rank_pressure(category_forecasts)
-
-    # ── total extra over the whole horizon ──────────────────────────────────
-    # Sum of (projected month total - today's total) over months 1..h: the
-    # extra money needed across the period, not just in its final month.
-    cumulative_extra_rm = cumulative_extra(category_forecasts, total_current)
-
-    # ── surplus projection ──────────────────────────────────────────────────
-    current_surplus = monthly_salary - total_current
-    projected_surplus = monthly_salary - total_projected_final_month
-
-    return {
-        "pressure": pressure,
-        "cumulative_extra_rm": round(cumulative_extra_rm, 2),
-        "category_forecasts": category_forecasts,
-        "total_current": round(total_current, 2),
-        "total_projected_final": round(total_projected_final_month, 2),
-        "felt_inflation_pct": felt_inflation_pct,
-        "personal_past_12m_pct": personal_past_12m_pct,
-        "total_projected_low": round(total_low, 2),
-        "total_projected_high": round(total_high, 2),
-        "biggest_leak": {
-            "name": biggest_leak[1]["category_name"],
-            "change_pct": biggest_leak[1]["change_pct"],
-        },
-        "biggest_saving": {
-            "name": biggest_saving[1]["category_name"],
-            "change_pct": biggest_saving[1]["change_pct"],
-        },
-        "current_surplus": round(current_surplus, 2),
-        "projected_surplus": round(projected_surplus, 2),
-        "horizon_months": horizon_months,
-        "latest_real_date": latest_real_date,
-    }
+    labels = CATEGORIES if lang == "en" else CATEGORY_NAMES_MS
+    results = fetch_forecasts(state, tuple(active), horizon_months)
+    return household_forecast(results, spending, monthly_salary, horizon_months, labels)
 
 # ── personal calculator page ───────────────────────────────────────
 

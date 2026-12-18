@@ -26,3 +26,9 @@ variable "alert_email" {
   type        = string
   default     = ""
 }
+
+variable "web_origins" {
+  description = "Web sites allowed to read the public forecast file from a browser (CORS)"
+  type        = list(string)
+  default     = ["https://ammarzaki1608.github.io", "http://localhost:5173"]
+}

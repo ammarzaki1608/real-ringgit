@@ -71,3 +71,81 @@ def what_if_savings(category_forecasts: dict, cuts_pct: dict) -> dict:
         monthly += c["projected_amounts"][-1] * share
         total += sum(c["projected_amounts"]) * share
     return {"monthly_rm": round(monthly, 2), "horizon_rm": round(total, 2)}
+
+
+def household_forecast(results: dict, spending: dict, monthly_salary: float,
+                       horizon_months: int, labels: dict):
+    """
+    The household's forecast from per-category API results.
+
+    results  = {division: {"forecast": [month rows], "past_12m_change_pct", "latest_real_date"}}
+               where each month row has predicted_index, lower_bound, upper_bound and
+               base_index (the latest real CPI, the point change is measured from).
+    spending = {division: RM a month}; categories at 0 are ignored.
+    Returns None when nothing can be forecast.
+
+    This is the reference implementation: web/src/budget.ts must give the same
+    numbers, checked by the golden cases in web/src/golden.json.
+    """
+    active = {d: v for d, v in spending.items() if v > 0}
+    category_forecasts = {}
+    total_current = total_final = total_low = total_high = 0
+    past_weighted_sum = past_weight = 0
+    latest_real_date = None
+
+    for div, amount in active.items():
+        result = results.get(div)
+        if result is None:
+            continue
+        if latest_real_date is None:
+            latest_real_date = result.get("latest_real_date")
+
+        rows = result["forecast"]
+        first_index = rows[0].get("base_index") or rows[0]["predicted_index"]   # today's real index
+        final_index = rows[-1]["predicted_index"]
+        projected_amounts = [amount * (r["predicted_index"] / first_index) for r in rows]
+
+        category_forecasts[div] = {
+            "category_name": labels.get(div, div),
+            "current_rm": amount,
+            "projected_final_rm": round(projected_amounts[-1], 2),
+            "change_rm": round(projected_amounts[-1] - amount, 2),
+            "change_pct": round((final_index - first_index) / first_index * 100, 2),
+            "forecast_raw": rows,
+            "projected_amounts": projected_amounts,
+        }
+        total_current += amount
+        total_final += projected_amounts[-1]
+        # 80% range for the final month, scaled onto the user's RM amount
+        total_low += amount * rows[-1]["lower_bound"] / first_index
+        total_high += amount * rows[-1]["upper_bound"] / first_index
+
+        # realised change over the past 12 months (same basis as the official rate)
+        past = result.get("past_12m_change_pct")
+        category_forecasts[div]["past_12m_change_pct"] = past
+        if past is not None:
+            past_weighted_sum += amount * past
+            past_weight += amount
+
+    if not category_forecasts:
+        return None
+
+    by_change = sorted(category_forecasts.values(), key=lambda c: c["change_pct"], reverse=True)
+    return {
+        "pressure": rank_pressure(category_forecasts),
+        "cumulative_extra_rm": round(cumulative_extra(category_forecasts, total_current), 2),
+        "category_forecasts": category_forecasts,
+        "total_current": round(total_current, 2),
+        "total_projected_final": round(total_final, 2),
+        # the household's own rate: category changes weighted by its own spending
+        "felt_inflation_pct": round((total_final - total_current) / total_current * 100, 2),
+        "personal_past_12m_pct": round(past_weighted_sum / past_weight, 2) if past_weight > 0 else None,
+        "total_projected_low": round(total_low, 2),
+        "total_projected_high": round(total_high, 2),
+        "biggest_leak": {"name": by_change[0]["category_name"], "change_pct": by_change[0]["change_pct"]},
+        "biggest_saving": {"name": by_change[-1]["category_name"], "change_pct": by_change[-1]["change_pct"]},
+        "current_surplus": round(monthly_salary - total_current, 2),
+        "projected_surplus": round(monthly_salary - total_final, 2),
+        "horizon_months": horizon_months,
+        "latest_real_date": latest_real_date,
+    }

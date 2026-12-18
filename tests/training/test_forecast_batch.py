@@ -54,6 +54,21 @@ def test_to_payload_shapes_rows_and_meta():
     assert row["confidence_band_pct"] == 0.48 and row["past_12m_change_pct"] == 2.35
 
 
+
+def test_to_payload_is_valid_json_for_a_browser_when_a_past_change_is_missing():
+    # json.dumps writes NaN as NaN, which JSON.parse in the web site rejects
+    import json
+    table = pd.DataFrame({
+        "state": ["Selangor"], "division": ["01"], "h": [1],
+        "base_date": [pd.Timestamp("2026-09-01")], "target_date": [pd.Timestamp("2026-10-01")],
+        "base_index": [130.0], "past_12m_change_pct": [np.nan],
+        "predicted_index": [130.5], "lower_bound": [129.9], "upper_bound": [131.2],
+        "confidence_band_pct": [0.5],
+    })
+    p = fb.to_payload(table, pd.Series({1: 1.0}), "v")
+    assert p["rows"][0]["past_12m_change_pct"] is None
+    json.dumps(p, allow_nan=False)
+
 # ── score_published: the live track record ───────────────────────────────────
 
 def _published(version, base_date, rows):
@@ -118,3 +133,43 @@ def test_score_published_rel_mae_is_none_when_prices_did_not_move():
 def test_score_published_with_nothing_scoreable_returns_an_empty_card():
     card = fb.score_published([], _cpi([("2026-09-01", 100.0)]))
     assert card["scored_forecasts"] == 0 and card["by_horizon"] == {}
+
+
+class FakeBlob:
+    def __init__(self, bucket, name):
+        self.bucket, self.name, self.cache_control = bucket, name, None
+
+    def upload_from_string(self, body, content_type):
+        if self.bucket.missing:
+            from google.api_core.exceptions import NotFound
+            raise NotFound("no such bucket")
+        self.bucket.written[self.name] = (body, content_type, self.cache_control)
+
+
+class FakeBucket:
+    def __init__(self, name, missing=False):
+        self.name, self.missing, self.written = name, missing, {}
+
+    def blob(self, name):
+        return FakeBlob(self, name)
+
+
+class FakeClient:
+    def __init__(self, missing=False):
+        self.buckets, self.missing = {}, missing
+
+    def bucket(self, name):
+        return self.buckets.setdefault(name, FakeBucket(name, self.missing))
+
+
+def test_publish_public_writes_a_cacheable_json_copy_for_the_web_site():
+    client = FakeClient()
+    assert fb.publish_public(client, "proj", "forecasts/latest.json", '{"rows": []}') is True
+    body, ctype, cache = client.buckets["proj-public"].written["forecasts/latest.json"]
+    assert body == '{"rows": []}' and ctype == "application/json"
+    assert cache == "public, max-age=3600"
+
+
+def test_publish_public_skips_quietly_until_the_bucket_exists():
+    # before `terraform apply` creates the bucket, the monthly run must still succeed
+    assert fb.publish_public(FakeClient(missing=True), "proj", "forecasts/latest.json", "{}") is False

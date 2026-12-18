@@ -1,0 +1,11 @@
+node_modules/
+dist/
+# real forecast files copied for local testing; the site reads the public bucket
+public/dev-*.json
+
+# The root .gitignore blocks *.json to keep credentials out of git.
+# These four are the site's own files and must be committed.
+!package.json
+!package-lock.json
+!tsconfig.json
+!src/golden.json

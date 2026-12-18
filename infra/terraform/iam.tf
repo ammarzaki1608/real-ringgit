@@ -30,6 +30,13 @@ resource "google_storage_bucket_iam_member" "ingestion_ml_artifacts" {
   member = "serviceAccount:${google_service_account.ingestion.email}"
 }
 
+# Overwrites the public copies of the forecast table and scorecard for the web site.
+resource "google_storage_bucket_iam_member" "ingestion_public" {
+  bucket = google_storage_bucket.public.name
+  role   = "roles/storage.objectAdmin"
+  member = "serviceAccount:${google_service_account.ingestion.email}"
+}
+
 # Loads the raw tables and builds the dbt models.
 resource "google_project_iam_member" "ingestion_bq" {
   project = var.project_id
