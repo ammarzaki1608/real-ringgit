@@ -20,3 +20,11 @@ if (import.meta.env.PROD && "serviceWorker" in navigator) {
     navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => { /* site still works */ });
   });
 }
+
+// A built copy tried on localhost leaves its offline cache behind, which would
+// serve old files to `npm run dev`: remove it.
+if (import.meta.env.DEV && "serviceWorker" in navigator) {
+  navigator.serviceWorker.getRegistrations().then((regs) => {
+    if (regs.length) Promise.all(regs.map((r) => r.unregister())).then(() => location.reload());
+  });
+}

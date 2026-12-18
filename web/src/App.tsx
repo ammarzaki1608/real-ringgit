@@ -8,6 +8,10 @@ import {
   MAX_CATEGORY, MAX_INCOME, profileToSearch, startingProfile, typicalSpending, type Profile,
 } from "./profile";
 import { summariseTrackRecord, type TrackRecord } from "./trackRecord";
+import { cardContent, drawCard, shareCard } from "./summaryCard";
+import { countEvent, countVisit, noteForecastVersion } from "./analytics";
+import { ask, askBody, wakeAssistant } from "./assistant";
+import type { Key } from "./i18n";
 
 type Load = { status: "loading" } | { status: "error" } | { status: "ready"; file: ForecastFile };
 
@@ -18,8 +22,9 @@ export function App() {
   const [track, setTrack] = useState<TrackRecord | null>(null);
 
   useEffect(() => {
+    countVisit();
     loadForecasts()
-      .then((file) => setLoad({ status: "ready", file }))
+      .then((file) => { setLoad({ status: "ready", file }); noteForecastVersion(file.meta.version); })
       .catch(() => setLoad({ status: "error" }));
     loadScorecard().then((card) => setTrack(summariseTrackRecord(card)));
   }, []);
@@ -69,6 +74,7 @@ export function App() {
               <p className="status">{t(lang, "empty")}</p>
             )}
             {track && <Track track={track} lang={lang} />}
+            {household && <Assistant household={household} profile={profile} lang={lang} />}
             <Details profile={profile} onChange={setProfile} lang={lang} />
             <Footer lang={lang} />
           </>
@@ -155,6 +161,7 @@ function Answer({ household: h, profile, lang, updated }: {
         )}
         {falling.length > 0 && <p className="fine">{t(lang, "cheaper", { names: falling.join(", ") })}</p>}
         <p>{t(lang, "totalExtra", { h: profile.horizon, rm: rm(h.cumulative_extra_rm) })}</p>
+        <ShareButton household={h} profile={profile} lang={lang} />
       </section>
 
       <section className="block">
@@ -173,6 +180,107 @@ function Answer({ household: h, profile, lang, updated }: {
         )}
       </section>
     </>
+  );
+}
+
+function ShareButton({ household, profile, lang }: { household: Household; profile: Profile; lang: Lang }) {
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
+  async function share() {
+    setBusy(true);
+    try {
+      const blob = await drawCard(cardContent(household, profile, lang), lang);
+      const outcome = await shareCard(blob, lang);
+      if (outcome !== "cancelled") { setDone(true); countEvent("summary-shared"); }
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="share">
+      <button type="button" className="button" onClick={share} disabled={busy}>{t(lang, "shareCard")}</button>
+      <p className="muted small">{done ? t(lang, "shared") : t(lang, "shareCardNote")}</p>
+    </div>
+  );
+}
+
+type Message = { from: "you" | "assistant"; text: string };
+
+function Assistant({ household, profile, lang }: { household: Household; profile: Profile; lang: Lang }) {
+  const [stage, setStage] = useState<"closed" | "waking" | "failed" | "ready">("closed");
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [question, setQuestion] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<Key | null>(null);
+  const top = household.pressure.find((x) => x.change_rm > 0)?.name;
+
+  async function open() {
+    setStage("waking");
+    setStage((await wakeAssistant()) ? "ready" : "failed");
+  }
+
+  async function send(text: string) {
+    if (!text.trim() || pending) return;
+    setPending(true); setError(null);
+    setMessages((m) => [...m, { from: "you", text: text.trim() }]);
+    setQuestion("");
+    const result = await ask(askBody(text, household, profile));
+    if ("answer" in result) {
+      setMessages((m) => [...m, { from: "assistant", text: result.answer.replace(/\*\*/g, "") }]);
+    } else {
+      setError(result.error);
+    }
+    setPending(false);
+  }
+
+  return (
+    <section className="block assistant" aria-labelledby="ask-title">
+      <h2 id="ask-title">{t(lang, "askTitle")}</h2>
+      <p className="muted">{t(lang, "askIntro")}</p>
+      {stage === "closed" && <button type="button" className="button" onClick={open}>{t(lang, "askOpen")}</button>}
+      {stage === "waking" && <p role="status">{t(lang, "askWaking")}</p>}
+      {stage === "failed" && (
+        <>
+          <p role="alert">{t(lang, "askWakeFailed")}</p>
+          <button type="button" className="button" onClick={open}>{t(lang, "askOpen")}</button>
+        </>
+      )}
+      {stage === "ready" && (
+        <>
+          <div className="messages" aria-live="polite">
+            {messages.map((m, i) => (
+              <div key={i} className={`message ${m.from}`}>
+                <span className="who">{t(lang, m.from === "you" ? "askYou" : "askAssistant")}</span>
+                <p>{m.text}</p>
+              </div>
+            ))}
+            {pending && <p className="muted" role="status">{t(lang, "askThinking")}</p>}
+            {error && <p className="pressure-text" role="alert">{t(lang, error)}</p>}
+          </div>
+          {messages.length === 0 && (
+            <div className="examples">
+              {top && (
+                <button type="button" className="link-button" onClick={() => send(t(lang, "askExample1", { name: top.toLowerCase() }))}>
+                  {t(lang, "askExample1", { name: top.toLowerCase() })}
+                </button>
+              )}
+              <button type="button" className="link-button" onClick={() => send(t(lang, "askExample2"))}>
+                {t(lang, "askExample2")}
+              </button>
+            </div>
+          )}
+          <form className="ask-form" onSubmit={(e) => { e.preventDefault(); send(question); }}>
+            <label htmlFor="question">{t(lang, "askLabel")}</label>
+            <div className="ask-row">
+              <input id="question" type="text" maxLength={500} value={question} autoComplete="off"
+                onChange={(e) => setQuestion(e.target.value)} />
+              <button type="submit" className="button" disabled={pending || !question.trim()}>{t(lang, "askSend")}</button>
+            </div>
+          </form>
+          <p className="muted small">{t(lang, "askPrivacy")}</p>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -206,6 +314,7 @@ function Details({ profile, onChange, lang }: { profile: Profile; onChange: (p: 
     try {
       await navigator.clipboard.writeText(window.location.href);
       setCopied(true);
+      countEvent("budget-saved");
     } catch { /* the address bar still holds the link */ }
   }
 
@@ -295,6 +404,7 @@ function Footer({ lang }: { lang: Lang }) {
     <footer className="foot">
       <p>{t(lang, "footer")}</p>
       <p>{t(lang, "footerNote")}</p>
+      <p>{t(lang, "footerCount")}</p>
     </footer>
   );
 }

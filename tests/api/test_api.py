@@ -447,6 +447,45 @@ def test_ask_rejects_an_unknown_state_or_category(client, forecast_table, fake_l
     assert fake_llm == []                                  # the model was never called
 
 
+HOUSEHOLD = {
+    "horizon_months": 12,
+    "monthly_increase_rm": 82.4,
+    "cost_of_living_rate_pct": 2.79,
+    "biggest_pressures": [
+        {"division": "01", "change_rm": 41.2, "share_pct": 50.1},
+        {"division": "04", "change_rm": 18.1, "share_pct": 22.0},
+    ],
+}
+
+
+def test_ask_tells_the_model_the_households_own_summary(client, forecast_table, fake_llm):
+    r = client.post("/ask", json={"question": "Why is my month going up?", "state": "Selangor",
+                                  "household": HOUSEHOLD})
+    assert r.status_code == 200
+    prompt = prompt_of(fake_llm[0])
+    assert "monthly costs are forecast to rise by RM82.40 over the next 12 months" in prompt
+    assert "cost of living rate of +2.8%" in prompt
+    assert "Food & Non-Alcoholic Beverages +RM41.20 (50% of the increase)" in prompt
+    assert "Housing, Water, Electricity & Gas +RM18.10 (22% of the increase)" in prompt
+
+
+def test_ask_without_a_household_says_nothing_about_one(client, forecast_table, fake_llm):
+    client.post("/ask", json={"question": "What does B40 mean?", "state": "Selangor"})
+    assert "HOUSEHOLD" not in prompt_of(fake_llm[0])
+
+
+@pytest.mark.parametrize("bad", [
+    {**HOUSEHOLD, "biggest_pressures": [{"division": "99", "change_rm": 1, "share_pct": 1}]},
+    {**HOUSEHOLD, "biggest_pressures": HOUSEHOLD["biggest_pressures"] * 3},   # more than 5
+    {**HOUSEHOLD, "monthly_increase_rm": 1e9},
+    {**HOUSEHOLD, "income": 6500},                                           # nothing beyond the summary
+])
+def test_ask_rejects_a_household_summary_it_does_not_expect(client, forecast_table, fake_llm, bad):
+    r = client.post("/ask", json={"question": "Why?", "state": "Selangor", "household": bad})
+    assert r.status_code in (400, 422)
+    assert fake_llm == []
+
+
 # ── /prescriptive-insight ────────────────────────────────────────────────────
 
 def test_prescriptive_insight_grounds_prompt_in_report_numbers(client, fake_llm):

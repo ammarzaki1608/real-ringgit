@@ -280,3 +280,31 @@ input[type="number"]:hover, select:hover { border-color: var(--muted); }
   color: var(--muted);
 }
 .track h3 { margin: 1rem 0 0.25rem; }
+
+.share { margin-top: 0.5rem; }
+.share .button { margin-bottom: 0.4rem; }
+.small { font-size: 0.875rem; }
+.button:disabled { opacity: 0.6; cursor: progress; }
+
+/* ── assistant ───────────────────────────────────────── */
+.messages { margin: 0.5rem 0 1rem; }
+.message { padding: 0.6rem 0; border-bottom: 1px solid var(--rule); }
+.message .who { display: block; font-size: 0.8125rem; font-weight: 600; color: var(--muted); }
+.message p { margin: 0.15rem 0 0; white-space: pre-wrap; }
+.message.you p { font-weight: 500; }
+.examples { display: flex; flex-direction: column; align-items: flex-start; margin-bottom: 0.5rem; }
+.examples .link-button { margin: 0; }
+.ask-form label { display: block; font-size: 0.9375rem; font-weight: 500; margin-bottom: 0.3rem; }
+.ask-row { display: flex; gap: 0.5rem; }
+.ask-row input {
+  flex: 1;
+  min-width: 0;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  font: 400 1rem/1.2 var(--text);
+  color: var(--ink);
+  background: var(--field);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+}
+.ask-row .button { margin: 0; }

@@ -7,7 +7,7 @@ import time
 from fastapi import APIRouter, HTTPException, Request
 from google import genai
 from google.genai import types as genai_types
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from service import forecasts, llm_log
 from service.chat_tools import ASK_TOOLS, horizon, run_tool
@@ -35,11 +35,49 @@ def genai_client():
 
 # ── /ask ─────────────────────────────────────────────────────────────────────
 
+class PressureItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    division: str
+    change_rm: float = Field(ge=-100_000, le=100_000)
+    share_pct: float = Field(ge=0, le=100)
+
+    @field_validator("division")
+    @classmethod
+    def known_division(cls, v: str) -> str:
+        if v not in CATEGORIES:
+            raise ValueError(f"Unknown division code: {v}")
+        return v
+
+
+class HouseholdSummary(BaseModel):
+    """
+    The household's answer, worked out in the browser. Only these summary
+    numbers are accepted: never income, pay or spending per category.
+    """
+    model_config = ConfigDict(extra="forbid")
+    horizon_months: int = Field(ge=1, le=12)
+    monthly_increase_rm: float = Field(ge=-100_000, le=100_000)
+    cost_of_living_rate_pct: float = Field(ge=-100, le=100)
+    biggest_pressures: list[PressureItem] = Field(default_factory=list, max_length=5)
+
+
 class AskRequest(BaseModel):
     question: str
     state: str | None = None
     division: str | None = None
     horizon_months: int = 6
+    household: HouseholdSummary | None = None
+
+
+def describe_household(h: HouseholdSummary) -> str:
+    rate = f"{h.cost_of_living_rate_pct:+.1f}%"
+    lines = [f"Their monthly costs are forecast to rise by RM{h.monthly_increase_rm:.2f} over the next "
+             f"{h.horizon_months} months, a cost of living rate of {rate}."]
+    if h.biggest_pressures:
+        lines.append("Biggest pressures: " + "; ".join(
+            f"{CATEGORIES[p.division]} {'+' if p.change_rm >= 0 else '-'}RM{abs(p.change_rm):.2f} "
+            f"({p.share_pct:.0f}% of the increase)" for p in h.biggest_pressures) + ".")
+    return " ".join(lines)
 
 
 ASK_SYSTEM_INSTRUCTION = (
@@ -72,11 +110,16 @@ def build_ask_prompt(body: AskRequest, retrieved: list) -> str:
     elif body.state:
         viewing = f"State: {body.state}."
 
+    household = ""
+    if body.household:
+        household = ("\n\nTHE USER'S HOUSEHOLD (worked out from their own spending; use these figures when "
+                     "they ask about their own costs):\n" + describe_household(body.household))
+
     return f"""DOMAIN KNOWLEDGE:
 {knowledge_context}
 
 WHAT THE USER IS VIEWING IN THE APP:
-{viewing}
+{viewing}{household}
 
 USER QUESTION:
 {body.question}
