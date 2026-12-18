@@ -7,7 +7,7 @@ cd web
 npm install
 # a local copy of the forecast file for testing (about 650 KB, not committed)
 gcloud storage cp gs://modular-rush-495414-i2-ml-artifacts/forecasts/latest.json public/dev-forecasts.json
-npm run dev        # http://localhost:5173/malaysia-inflation-intel/
+npm run dev        # http://localhost:5173/real-ringgit/
 npm test           # budget maths and saved links must match the Python reference
 npm run build
 ```
