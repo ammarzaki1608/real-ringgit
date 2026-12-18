@@ -1,29 +1,34 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { householdForecast, resultsFromRows, salaryCheck, type Household } from "./budget";
 import { CATEGORY_NAMES, CATEGORY_SHORT, DIVISIONS, HORIZONS, STATES } from "./data";
-import { loadForecasts, type ForecastFile } from "./forecasts";
+import { loadForecasts, loadScorecard, type ForecastFile } from "./forecasts";
 import { monthLabel, pct, rm } from "./format";
 import { initialLang, rememberLang, t, type Lang } from "./i18n";
 import {
-  MAX_CATEGORY, MAX_INCOME, profileFromLocation, profileToSearch, typicalSpending, type Profile,
+  MAX_CATEGORY, MAX_INCOME, profileToSearch, startingProfile, typicalSpending, type Profile,
 } from "./profile";
+import { summariseTrackRecord, type TrackRecord } from "./trackRecord";
 
 type Load = { status: "loading" } | { status: "error" } | { status: "ready"; file: ForecastFile };
 
 export function App() {
   const [lang, setLang] = useState<Lang>(initialLang);
-  const [profile, setProfile] = useState<Profile>(() => profileFromLocation(window.location.search)[0]);
+  const [profile, setProfile] = useState<Profile>(() => startingProfile(window.location.search, keptProfile())[0]);
   const [load, setLoad] = useState<Load>({ status: "loading" });
+  const [track, setTrack] = useState<TrackRecord | null>(null);
 
   useEffect(() => {
     loadForecasts()
       .then((file) => setLoad({ status: "ready", file }))
       .catch(() => setLoad({ status: "error" }));
+    loadScorecard().then((card) => setTrack(summariseTrackRecord(card)));
   }, []);
 
   // The Saved link: every change is written into the address, so the link is the save.
   useEffect(() => {
-    window.history.replaceState(null, "", profileToSearch(profile));
+    const search = profileToSearch(profile);
+    window.history.replaceState(null, "", search);
+    keepProfile(search);
   }, [profile]);
 
   useEffect(() => {
@@ -59,17 +64,27 @@ export function App() {
               <a href="#details">{t(lang, "change")}</a>
             </p>
             {household ? (
-              <Answer household={household} profile={profile} lang={lang} />
+              <Answer household={household} profile={profile} lang={lang} updated={updatedLine(load.file, lang)} />
             ) : (
               <p className="status">{t(lang, "empty")}</p>
             )}
+            {track && <Track track={track} lang={lang} />}
             <Details profile={profile} onChange={setProfile} lang={lang} />
-            <Footer file={load.file} lang={lang} />
+            <Footer lang={lang} />
           </>
         )}
       </main>
     </div>
   );
+}
+
+// Also kept on the phone, because an app opened from the home screen starts without the link.
+const KEPT = "rr-profile";
+function keptProfile(): string | null {
+  try { return localStorage.getItem(KEPT); } catch { return null; }
+}
+function keepProfile(search: string): void {
+  try { localStorage.setItem(KEPT, search); } catch { /* the link still holds it */ }
 }
 
 function LangSwitch({ lang, onChange }: { lang: Lang; onChange: (l: Lang) => void }) {
@@ -84,7 +99,9 @@ function LangSwitch({ lang, onChange }: { lang: Lang; onChange: (l: Lang) => voi
   );
 }
 
-function Answer({ household: h, profile, lang }: { household: Household; profile: Profile; lang: Lang }) {
+function Answer({ household: h, profile, lang, updated }: {
+  household: Household; profile: Profile; lang: Lang; updated: string;
+}) {
   const base = h.latest_real_date ?? "";
   const endMonth = monthLabel(base, lang, profile.horizon);
   const increase = h.total_projected_final - h.total_current;
@@ -112,6 +129,7 @@ function Answer({ household: h, profile, lang }: { household: Household; profile
         <p className="muted">
           {t(lang, "range", { lo: rm(h.total_projected_low), hi: rm(h.total_projected_high) })}
         </p>
+        <p className="updated">{updated}</p>
       </section>
 
       <section className="block">
@@ -245,17 +263,37 @@ function Details({ profile, onChange, lang }: { profile: Profile; onChange: (p: 
   );
 }
 
-function Footer({ file, lang }: { file: ForecastFile; lang: Lang }) {
-  const updated = file.meta.generated_at.slice(0, 10);
+/** "Updated 3 Dec 2026 with DOSM prices up to Oct 2026. Next update around 3 Jan 2027." */
+function updatedLine(file: ForecastFile, lang: Lang): string {
+  const day = file.meta.generated_at.slice(0, 10);
+  return t(lang, "updated", {
+    updated: `${Number(day.slice(8, 10))} ${monthLabel(day, lang)}`,
+    base: monthLabel(file.meta.base_date, lang),
+    next: monthLabel(day, lang, 1),
+  });
+}
+
+function Track({ track, lang }: { track: TrackRecord; lang: Lang }) {
+  return (
+    <section className="block">
+      <h2>{t(lang, "trackTitle")}</h2>
+      <p className="muted">{t(lang, "trackIntro", { n: track.scored.toLocaleString("en-MY"), m: track.months })}</p>
+      {track.horizons.map((x) => (
+        <div key={x.h} className="track">
+          <h3>{x.h === 1 ? t(lang, "trackH1") : t(lang, "trackH", { h: x.h })}</h3>
+          <p>{t(lang, "trackError", { pts: x.errorPts.toFixed(2) })} {t(lang, x.verdict)}</p>
+          <p>{t(lang, "trackRange", { pct: x.coveragePct })}</p>
+        </div>
+      ))}
+      {!track.horizons.some((x) => x.h === 12) && <p className="muted">{t(lang, "trackLater")}</p>}
+    </section>
+  );
+}
+
+function Footer({ lang }: { lang: Lang }) {
   return (
     <footer className="foot">
-      <p>
-        {t(lang, "footer", {
-          base: monthLabel(file.meta.base_date, lang),
-          updated: `${Number(updated.slice(8, 10))} ${monthLabel(updated, lang)}`,
-          next: monthLabel(updated, lang, 1),
-        })}
-      </p>
+      <p>{t(lang, "footer")}</p>
       <p>{t(lang, "footerNote")}</p>
     </footer>
   );

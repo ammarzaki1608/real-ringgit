@@ -13,3 +13,5 @@ npm run build
 ```
 
 The budget maths is ported from `app/streamlit/budget.py`. After changing the Python, regenerate the golden cases and commit them together: `python web/scripts/make_golden.py`. CI fails if they are stale.
+
+The home-screen icons in `public/icons/` are drawn by `python web/scripts/make_icons.py` (needs Pillow and `npm install` first, for the font). `public/sw.js` keeps the last page and forecasts on the phone so the installed app opens offline; bump its `CACHE` name if you ever change how it caches.

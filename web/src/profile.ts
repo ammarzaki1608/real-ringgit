@@ -119,3 +119,19 @@ export function profileFromLocation(search: string): [Profile, boolean] {
 export function profileToSearch(p: Profile): string {
   return "?" + new URLSearchParams(encodeProfile(p)).toString();
 }
+
+export type ProfileSource = "link" | "phone" | "example";
+
+/**
+ * The profile a visit starts from: the link's, else the one last kept on this
+ * phone (`stored` is a saved query string), else the example household.
+ */
+export function startingProfile(search: string, stored: string | null): [Profile, ProfileSource] {
+  const [fromLink, inLink] = profileFromLocation(search);
+  if (inLink) return [fromLink, "link"];
+  if (stored) {
+    const [kept, ok] = profileFromLocation(stored);
+    if (ok) return [kept, "phone"];
+  }
+  return [defaultProfile(), "example"];
+}
